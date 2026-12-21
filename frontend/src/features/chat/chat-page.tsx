@@ -133,6 +133,15 @@ export function ChatsPage() {
   const [announcement, setAnnouncement] = useState("");
   const [draftScope, setDraftScope] = useState<ContractListItem | null>(null);
   const streamControllerRef = useRef<AbortController | null>(null);
+  // Set when the user presses Stop, so an abort is not mistaken for navigation.
+  const stopRequestedRef = useRef(false);
+  const [stoppedMessageIds, setStoppedMessageIds] = useState<ReadonlySet<string>>(() => new Set());
+
+  const stopGenerating = useCallback(() => {
+    if (!streamControllerRef.current) return;
+    stopRequestedRef.current = true;
+    streamControllerRef.current.abort();
+  }, []);
   const sessionQuery = useQuery({
     queryKey: ["chat-session", activeChatId],
     queryFn: () => getChatSession(activeChatId!),
@@ -183,6 +192,18 @@ export function ChatsPage() {
   }, [activeChatId]);
 
   useEffect(() => () => streamControllerRef.current?.abort(), []);
+
+  // Esc stops the response that is being generated.
+  useEffect(() => {
+    if (!isSending) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      stopGenerating();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isSending, stopGenerating]);
 
   const changeContractScope = async (contract: ContractListItem | null): Promise<boolean> => {
     if (!activeChatId) {
@@ -248,6 +269,7 @@ export function ChatsPage() {
 
       const controller = new AbortController();
       streamControllerRef.current = controller;
+      stopRequestedRef.current = false;
       const streamHandlers: ChatStreamHandlers = {
         onStatus: (status) => {
           setAnnouncement(status);
@@ -272,7 +294,14 @@ export function ChatsPage() {
       ]);
       return true;
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") return false;
+      if (error instanceof DOMException && error.name === "AbortError") {
+        if (!stopRequestedRef.current) return false;
+        // Stopped by the user: keep the partial answer and mark it as stopped.
+        setStoppedMessageIds((current) => new Set(current).add(assistantId));
+        setAnnouncement("Response stopped");
+        void queryClient.invalidateQueries({ queryKey: ["chat-sessions"] });
+        return true;
+      }
       setStreamError(chatErrorMessage(error));
       setPendingMessages([]);
       setLiveConversation((current) => current?.sessionId === sessionId
@@ -282,6 +311,7 @@ export function ChatsPage() {
       return false;
     } finally {
       streamControllerRef.current = null;
+      stopRequestedRef.current = false;
       setIsSending(false);
     }
   };
@@ -331,13 +361,16 @@ export function ChatsPage() {
                     message.role === "assistant"
                       ? <ChatResponseContent content={message.content} />
                       : <p>{message.content}</p>
-                  ) : message.id.startsWith("pending-assistant-") ? (
+                  ) : stoppedMessageIds.has(message.id) ? null : message.id.startsWith("pending-assistant-") ? (
                     <p>
                       {isSending && message.id.startsWith("pending-assistant-")
                         ? <Shimmer as="span" duration={1}>{announcement || "Searching your contracts..."}</Shimmer>
                         : "No response was returned."}
                     </p>
                   ) : null}
+                  {stoppedMessageIds.has(message.id) && (
+                    <span className="ai-chat-message-stopped">Stopped</span>
+                  )}
                 </MessageContent>
               </Message>
             ))}
@@ -353,6 +386,7 @@ export function ChatsPage() {
           isSending={isSending}
           onScopeChange={changeContractScope}
           scope={activeScope}
+          onStop={stopGenerating}
           onSubmit={({ content }) => submitMessage(content)}
         />
 

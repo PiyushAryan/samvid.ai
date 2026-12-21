@@ -92,7 +92,9 @@ vi.mock("@/features/chat/contract-mention-composer", async () => {
           onChange: (event: any) => setValue(event.currentTarget.value),
           value
         }),
-        React.createElement("button", { disabled: !value || props.disabled || props.isSending, type: "submit" }, "Send message"),
+        props.isSending && props.onStop
+          ? React.createElement("button", { onClick: props.onStop, type: "button" }, "Stop generating")
+          : React.createElement("button", { disabled: !value || props.disabled || props.isSending, type: "submit" }, "Send message"),
         props.error ? React.createElement("p", { role: "alert" }, props.error) : null
       );
     }
@@ -433,4 +435,52 @@ test("assistant replies never render external or other links", async () => {
   expect(await within(container).findByText(/See \[evil\]/)).toBeInTheDocument();
   expect(within(container).queryByRole("link", { name: "evil" })).not.toBeInTheDocument();
   expect(within(container).queryByRole("link", { name: "review" })).not.toBeInTheDocument();
+});
+
+
+test("stopping a response cancels the stream and keeps the partial answer", async () => {
+  let streamSignal: AbortSignal | undefined;
+  vi.mocked(chatApi.streamChatMessage).mockImplementationOnce((_sessionId, _content, handlers, signal) => {
+    streamSignal = signal;
+    handlers.onDelta?.("The notice period is");
+    return new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new DOMException("The user aborted a request.", "AbortError")));
+    });
+  });
+
+  setTestUrl("/chats?chat=chat-1");
+  const { container } = render(<QueryProvider><ChatsPage /></QueryProvider>);
+  await within(container).findByText("The agreement renews automatically for another 12 months.");
+
+  enterChatText(within(container).getByRole("textbox"), "What is the notice period?");
+  fireEvent.click(within(container).getByRole("button", { name: "Send message" }));
+  expect(await within(container).findByText("The notice period is")).toBeInTheDocument();
+
+  fireEvent.click(within(container).getByRole("button", { name: "Stop generating" }));
+
+  expect(streamSignal?.aborted).toBe(true);
+  expect(await within(container).findByText("Stopped")).toBeInTheDocument();
+  expect(within(container).getByText("The notice period is")).toBeInTheDocument();
+  expect(within(container).queryByRole("alert")).not.toBeInTheDocument();
+  expect(within(container).getByRole("textbox", { name: "Ask about a contract" })).not.toBeDisabled();
+  expect(within(container).getByRole("button", { name: "Send message" })).toBeInTheDocument();
+});
+
+test("stopping before any text arrives still marks the response as stopped", async () => {
+  vi.mocked(chatApi.streamChatMessage).mockImplementationOnce((_sessionId, _content, _handlers, signal) =>
+    new Promise((_resolve, reject) => {
+      signal?.addEventListener("abort", () => reject(new DOMException("The user aborted a request.", "AbortError")));
+    })
+  );
+
+  setTestUrl("/chats?chat=chat-1");
+  const { container } = render(<QueryProvider><ChatsPage /></QueryProvider>);
+  await within(container).findByText("The agreement renews automatically for another 12 months.");
+
+  enterChatText(within(container).getByRole("textbox"), "Summarize the risks");
+  fireEvent.click(within(container).getByRole("button", { name: "Send message" }));
+  fireEvent.click(await within(container).findByRole("button", { name: "Stop generating" }));
+
+  expect(await within(container).findByText("Stopped")).toBeInTheDocument();
+  expect(within(container).queryByText("No response was returned.")).not.toBeInTheDocument();
 });
