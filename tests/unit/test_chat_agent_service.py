@@ -200,6 +200,12 @@ def test_chat_instructions_search_for_named_documents_before_requesting_an_id() 
     assert "Never ask for a contract ID merely to locate a contract" in CHAT_AGENT_INSTRUCTIONS
 
 
+def test_chat_instructions_decline_requests_unrelated_to_contracts() -> None:
+    assert "Only help with questions about the user's contracts" in CHAT_AGENT_INSTRUCTIONS
+    assert "writing or explaining code" in CHAT_AGENT_INSTRUCTIONS
+    assert "do not call any tool, and do not write code" in CHAT_AGENT_INSTRUCTIONS
+
+
 def test_chat_instructions_use_sections_only_for_complex_answers() -> None:
     assert "do not create separate Key findings and Interpretation sections by default" in CHAT_AGENT_INSTRUCTIONS
     assert "answer in one direct paragraph" in CHAT_AGENT_INSTRUCTIONS
