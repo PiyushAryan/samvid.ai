@@ -202,8 +202,16 @@ def test_chat_instructions_search_for_named_documents_before_requesting_an_id() 
 
 def test_chat_instructions_decline_requests_unrelated_to_contracts() -> None:
     assert "Only help with questions about the user's contracts" in CHAT_AGENT_INSTRUCTIONS
-    assert "writing or explaining code" in CHAT_AGENT_INSTRUCTIONS
+    assert "clearly a task unrelated to contracts" in CHAT_AGENT_INSTRUCTIONS
     assert "do not call any tool, and do not write code" in CHAT_AGENT_INSTRUCTIONS
+
+
+def test_chat_instructions_search_names_and_terms_before_declining() -> None:
+    # "what NirvanaAIsutra" or "what is DP" may be a party, product, or defined
+    # term in the user's contracts: search first, never decline unsearched.
+    assert "you MUST first call search_contract_context with it before deciding" in CHAT_AGENT_INSTRUCTIONS
+    assert "does not appear in their contracts" in CHAT_AGENT_INSTRUCTIONS
+    assert "do not explain it from general knowledge" in CHAT_AGENT_INSTRUCTIONS
 
 
 def test_chat_instructions_use_sections_only_for_complex_answers() -> None:
