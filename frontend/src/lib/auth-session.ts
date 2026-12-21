@@ -81,6 +81,24 @@ function readJwtClaims(token: string): { sub?: unknown; exp?: unknown } | null {
 }
 
 /**
+ * Requests a JWT from Neon Auth's /token endpoint through the same-origin proxy.
+ *
+ * Deliberately not getAuthClient().token(): the Neon SDK classifies any URL that
+ * contains "/token" as a getSession call and answers it from its client-side
+ * session cache without a network request, so the result has no token field.
+ */
+async function fetchNeonAuthJwt(): Promise<string | null> {
+  const response = await fetch(`${NEON_AUTH_PROXY_PATH}/token`, {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { Accept: "application/json" }
+  });
+  if (!response.ok) return null;
+  const body = await response.json().catch(() => null) as { token?: unknown } | null;
+  return typeof body?.token === "string" && body.token ? body.token : null;
+}
+
+/**
  * Returns a Neon Auth JWT for the backend API.
  *
  * The session token from getSession() is not always a JWT when sessions go through
@@ -104,9 +122,8 @@ export async function getAccessToken(): Promise<string> {
     return cachedAccessToken.token;
   }
 
-  const result = await getAuthClient().token();
-  const token = result.data?.token;
-  if (result.error || !token) {
+  const token = await fetchNeonAuthJwt().catch(() => null);
+  if (!token) {
     clearAccessToken();
     throw new Error("Authentication required");
   }
