@@ -32,6 +32,7 @@ type ContractMentionComposerProps = {
   chatId: string | null;
   scope: ChatContractScope | null;
   onScopeChange: (contract: ContractListItem | null) => Promise<boolean>;
+  onStop?: () => void;
   onSubmit: (submission: ContractMentionSubmission) => Promise<boolean>;
 };
 
@@ -92,7 +93,7 @@ const ContractEditorController = forwardRef<EditorHandle, {
 
 ContractEditorController.displayName = "ContractEditorController";
 
-export function ContractMentionComposer({ disabled = false, error, isSending, isNewChat, chatId, scope, onScopeChange, onSubmit }: ContractMentionComposerProps) {
+export function ContractMentionComposer({ disabled = false, error, isSending, isNewChat, chatId, scope, onScopeChange, onStop, onSubmit }: ContractMentionComposerProps) {
   const editorRef = useRef<EditorHandle>(null);
   const [drawerContainer, setDrawerContainer] = useState<HTMLDivElement | null>(null);
   const [content, setContent] = useState("");
@@ -278,7 +279,14 @@ export function ContractMentionComposer({ disabled = false, error, isSending, is
           </div>
         </div>
         <PromptInputFooter className="ai-chat-composer-actions contract-mention-footer">
-          <PromptInputSubmit aria-label="Send message" className="ai-chat-send-button" disabled={!content || disabled || isSending || isUpdatingScope} status={isSending ? "streaming" : "ready"} />
+          <PromptInputSubmit
+            aria-label={isSending && onStop ? "Stop generating" : "Send message"}
+            className="ai-chat-send-button"
+            disabled={isSending ? !onStop : !content || disabled || isUpdatingScope}
+            onStop={onStop}
+            status={isSending ? "streaming" : "ready"}
+            title={isSending && onStop ? "Stop generating (Esc)" : undefined}
+          />
         </PromptInputFooter>
         {(error || scopeError) && <p className="ai-chat-stream-error" role="alert">{scopeError || error}</p>}
       </PromptInput>
