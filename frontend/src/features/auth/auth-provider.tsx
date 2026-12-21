@@ -5,6 +5,8 @@ import { Navigate, useLocation } from "@/lib/navigation";
 
 import {
   checkWorkspaceAccess,
+  clearAccessToken,
+  getAccessToken,
   getAuthClient,
   getAuthSession,
   isNeonAuthConfigured,
@@ -99,7 +101,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const token = session?.session?.token;
+      const token = await getAccessToken().catch(() => null);
       if (!token) {
         setUser(null);
         setAccount(null);
@@ -149,7 +151,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refreshSession();
-    const handleAuthRequired = () => void refreshSession();
+    const handleAuthRequired = () => {
+      // The API rejected the cached JWT; fetch a fresh one on the next request.
+      clearAccessToken();
+      void refreshSession();
+    };
     const handleAccessDenied = () => void refreshSession();
     const handleVisibility = () => {
       if (document.visibilityState === "visible") void refreshSession();
@@ -168,6 +174,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       if (isNeonAuthConfigured) await getAuthClient().signOut();
     } finally {
+      clearAccessToken();
       setUser(null);
       setAccount(null);
       setCurrentAccount(null);

@@ -4,7 +4,7 @@ import {
 } from "@/lib/auth-session";
 
 export {
-  authClient,
+  clearAccessToken,
   getAccessToken,
   getAuthClient,
   getAuthSession,

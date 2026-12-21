@@ -1,5 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
 
+import { NEON_AUTH_PROXY_PATH } from "@/lib/neon-auth-path";
+
+function isNeonAuthPath(pathname: string) {
+  return pathname === NEON_AUTH_PROXY_PATH || pathname.startsWith(`${NEON_AUTH_PROXY_PATH}/`);
+}
+
 export function proxy(request: NextRequest) {
   const host = request.headers.get("host")?.split(":")[0]?.toLowerCase();
   if (host === "samvid.ai" || host === "www.samvid.ai" || host === "www.samvid.online") {
@@ -10,7 +16,9 @@ export function proxy(request: NextRequest) {
     return NextResponse.redirect(destination, 308);
   }
 
-  if (!request.nextUrl.pathname.startsWith("/api/") || request.nextUrl.pathname === "/api/blob-upload") {
+  const { pathname } = request.nextUrl;
+  // Next.js route handlers, not the backend API: blob uploads and the Neon Auth proxy.
+  if (!pathname.startsWith("/api/") || pathname === "/api/blob-upload" || isNeonAuthPath(pathname)) {
     return NextResponse.next();
   }
 

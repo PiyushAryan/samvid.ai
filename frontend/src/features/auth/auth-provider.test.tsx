@@ -7,6 +7,8 @@ import { setTestUrl } from "@/test/mocks/next-navigation";
 
 const authMocks = vi.hoisted(() => ({
   getAuthSession: vi.fn(),
+  getAccessToken: vi.fn(),
+  clearAccessToken: vi.fn(),
   checkWorkspaceAccess: vi.fn(),
   signOut: vi.fn()
 }));
@@ -17,6 +19,8 @@ vi.mock("./auth", async (importOriginal) => {
     ...actual,
     isNeonAuthConfigured: true,
     getAuthSession: authMocks.getAuthSession,
+    getAccessToken: authMocks.getAccessToken,
+    clearAccessToken: authMocks.clearAccessToken,
     checkWorkspaceAccess: authMocks.checkWorkspaceAccess,
     getAuthClient: () => ({ signOut: authMocks.signOut })
   };
@@ -43,6 +47,51 @@ beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.clear();
   authMocks.signOut.mockResolvedValue({});
+  authMocks.getAccessToken.mockResolvedValue("neon-auth-jwt");
+});
+
+test("checks workspace access with the Neon Auth JWT, not the session token", async () => {
+  authMocks.getAuthSession.mockResolvedValue({
+    user: { id: "u1", email: "asha@example.com", name: "Asha", emailVerified: true },
+    session: { token: "opaque-session-token" }
+  });
+  authMocks.checkWorkspaceAccess.mockResolvedValue({
+    status: "allowed",
+    profile: {
+      user: { subject: "u1", email: "asha@example.com", name: "Asha", email_verified: true },
+      account: { id: "account-1", role: "user", state: "active", workspace_id: "user-1" }
+    }
+  });
+
+  render(<AuthProvider><AuthStateProbe /></AuthProvider>);
+
+  await waitFor(() => expect(screen.getByTestId("auth-state")).toHaveTextContent("allowed"));
+  expect(authMocks.checkWorkspaceAccess).toHaveBeenCalledWith("neon-auth-jwt");
+});
+
+test("treats a session without an issuable JWT as signed out", async () => {
+  authMocks.getAuthSession.mockResolvedValue({
+    user: { id: "u1", email: "asha@example.com", name: "Asha", emailVerified: true },
+    session: { token: "opaque-session-token" }
+  });
+  authMocks.getAccessToken.mockRejectedValue(new Error("Authentication required"));
+
+  render(<AuthProvider><AuthStateProbe /></AuthProvider>);
+
+  await waitFor(() => expect(authMocks.getAccessToken).toHaveBeenCalled());
+  expect(screen.getByTestId("auth-state")).toHaveTextContent("idle");
+  expect(authMocks.checkWorkspaceAccess).not.toHaveBeenCalled();
+});
+
+test("drops the cached JWT when the API reports the session is no longer valid", async () => {
+  authMocks.getAuthSession.mockResolvedValue({ user: null, session: null });
+
+  render(<AuthProvider><AuthStateProbe /></AuthProvider>);
+  await waitFor(() => expect(authMocks.getAuthSession).toHaveBeenCalled());
+
+  window.dispatchEvent(new Event("samvid:auth-required"));
+
+  expect(authMocks.clearAccessToken).toHaveBeenCalledOnce();
 });
 
 test("uses the saved theme favicon while authentication is loading", () => {

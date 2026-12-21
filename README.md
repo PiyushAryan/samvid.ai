@@ -252,13 +252,21 @@ that define a production deployment.
 
 ```dotenv
 API_ORIGIN=https://api.samvid.online
-NEXT_PUBLIC_NEON_AUTH_URL=https://<neon-auth-host>/neondb/auth
+NEON_AUTH_BASE_URL=https://<neon-auth-host>/neondb/auth
+NEON_AUTH_COOKIE_SECRET=<openssl rand -base64 32>
 NEXT_PUBLIC_SITE_URL=https://samvid.online
 MAX_FILE_SIZE_MB=20
 ```
 
-`NEXT_PUBLIC_NEON_AUTH_URL` and `NEXT_PUBLIC_SITE_URL` are public values, not
-secrets.
+The browser never calls Neon Auth directly. Sign-in, session, and token requests
+go to the same-origin route `/api/neon-auth/*`, which proxies them to
+`NEON_AUTH_BASE_URL` from the server. This keeps login working for visitors
+whose DNS resolver refuses Neon's regional hostnames (seen on some Jio
+connections in India). `NEON_AUTH_BASE_URL` and `NEON_AUTH_COOKIE_SECRET` are
+server-only; the cookie secret signs the session cache cookie and must be at
+least 32 characters. Both must be set at build time, because the build derives
+whether auth is enabled from `NEON_AUTH_BASE_URL`. `NEXT_PUBLIC_SITE_URL` is a
+public value, not a secret.
 
 ### API
 
@@ -398,7 +406,7 @@ Configure the production Neon branch with:
 - email/password sign-up and sign-in enabled
 - verification at sign-up enabled with the verification-code method
 - a custom SMTP provider for verification and password-recovery delivery
-- the same Auth URL in `NEXT_PUBLIC_NEON_AUTH_URL` and `NEON_AUTH_URL`
+- the same Auth URL in the frontend's `NEON_AUTH_BASE_URL` and the API's `NEON_AUTH_URL`
 
 Authentication emails are sent by Neon Auth's configured SMTP provider. They do
 not use Samvid's inbound Resend webhook, API email adapter, or EC2 worker.

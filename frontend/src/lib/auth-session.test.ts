@@ -1,0 +1,138 @@
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const sdk = vi.hoisted(() => {
+  const client = {
+    getSession: vi.fn(),
+    token: vi.fn()
+  };
+  return { client, createAuthClient: vi.fn(() => client) };
+});
+
+vi.mock("@neondatabase/neon-js/auth", () => ({
+  createAuthClient: sdk.createAuthClient
+}));
+
+function jwtFor(subject: string, expiresInSeconds = 900) {
+  const encode = (value: object) => btoa(JSON.stringify(value)).replace(/=+$/, "");
+  const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+  return `${encode({ alg: "EdDSA" })}.${encode({ sub: subject, exp })}.signature`;
+}
+
+function sessionFor(userId: string) {
+  return {
+    data: {
+      user: { id: userId, email: `${userId}@example.com`, emailVerified: true, name: userId },
+      session: { token: "opaque-session-token" }
+    },
+    error: null
+  };
+}
+
+async function loadAuthSession() {
+  vi.resetModules();
+  return import("./auth-session");
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.stubEnv("NEXT_PUBLIC_NEON_AUTH_ENABLED", "true");
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+test("creates the auth client against the same-origin Neon Auth route", async () => {
+  const { getAuthClient } = await loadAuthSession();
+
+  getAuthClient();
+
+  expect(sdk.createAuthClient).toHaveBeenCalledOnce();
+  expect(sdk.createAuthClient).toHaveBeenCalledWith(`${window.location.origin}/api/neon-auth`);
+  expect(JSON.stringify(sdk.createAuthClient.mock.calls)).not.toContain("neon.tech");
+});
+
+test("reports Neon Auth as unconfigured when the server has no Auth URL", async () => {
+  vi.stubEnv("NEXT_PUBLIC_NEON_AUTH_ENABLED", "false");
+  const { getAuthClient, isNeonAuthConfigured } = await loadAuthSession();
+
+  expect(isNeonAuthConfigured).toBe(false);
+  expect(() => getAuthClient()).toThrow(/not configured/);
+  expect(sdk.createAuthClient).not.toHaveBeenCalled();
+});
+
+test("returns the Neon Auth JWT instead of the opaque session token", async () => {
+  const jwt = jwtFor("user-1");
+  sdk.client.getSession.mockResolvedValue(sessionFor("user-1"));
+  sdk.client.token.mockResolvedValue({ data: { token: jwt }, error: null });
+  const { getAccessToken } = await loadAuthSession();
+
+  await expect(getAccessToken()).resolves.toBe(jwt);
+  expect(sdk.client.token).toHaveBeenCalledOnce();
+});
+
+test("reuses a fresh JWT for the same user", async () => {
+  sdk.client.getSession.mockResolvedValue(sessionFor("user-1"));
+  sdk.client.token.mockResolvedValue({ data: { token: jwtFor("user-1") }, error: null });
+  const { getAccessToken } = await loadAuthSession();
+
+  await getAccessToken();
+  await getAccessToken();
+
+  expect(sdk.client.token).toHaveBeenCalledOnce();
+});
+
+test("fetches a new JWT when the signed-in user changes", async () => {
+  sdk.client.getSession.mockResolvedValueOnce(sessionFor("user-1")).mockResolvedValueOnce(sessionFor("user-2"));
+  sdk.client.token
+    .mockResolvedValueOnce({ data: { token: jwtFor("user-1") }, error: null })
+    .mockResolvedValueOnce({ data: { token: jwtFor("user-2") }, error: null });
+  const { getAccessToken } = await loadAuthSession();
+
+  await getAccessToken();
+  const second = await getAccessToken();
+
+  expect(sdk.client.token).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(atob(second.split(".")[1])).sub).toBe("user-2");
+});
+
+test("fetches a new JWT when the cached one is about to expire", async () => {
+  sdk.client.getSession.mockResolvedValue(sessionFor("user-1"));
+  sdk.client.token
+    .mockResolvedValueOnce({ data: { token: jwtFor("user-1", 30) }, error: null })
+    .mockResolvedValueOnce({ data: { token: jwtFor("user-1") }, error: null });
+  const { getAccessToken } = await loadAuthSession();
+
+  await getAccessToken();
+  await getAccessToken();
+
+  expect(sdk.client.token).toHaveBeenCalledTimes(2);
+});
+
+test("requires authentication when there is no session", async () => {
+  sdk.client.getSession.mockResolvedValue({ data: null, error: null });
+  const { getAccessToken } = await loadAuthSession();
+
+  await expect(getAccessToken()).rejects.toThrow("Authentication required");
+  expect(sdk.client.token).not.toHaveBeenCalled();
+});
+
+test("requires authentication when Neon Auth will not issue a JWT", async () => {
+  sdk.client.getSession.mockResolvedValue(sessionFor("user-1"));
+  sdk.client.token.mockResolvedValue({ data: null, error: { status: 401, message: "Unauthorized" } });
+  const { getAccessToken } = await loadAuthSession();
+
+  await expect(getAccessToken()).rejects.toThrow("Authentication required");
+});
+
+test("clearAccessToken forces the next call to fetch a new JWT", async () => {
+  sdk.client.getSession.mockResolvedValue(sessionFor("user-1"));
+  sdk.client.token.mockResolvedValue({ data: { token: jwtFor("user-1") }, error: null });
+  const { clearAccessToken, getAccessToken } = await loadAuthSession();
+
+  await getAccessToken();
+  clearAccessToken();
+  await getAccessToken();
+
+  expect(sdk.client.token).toHaveBeenCalledTimes(2);
+});
