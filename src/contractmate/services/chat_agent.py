@@ -293,7 +293,7 @@ class AgnoChatAgentService:
 
         try:
             from agno.agent import Agent
-            from agno.models.openai import OpenAIChat
+            from agno.models.openai import OpenAIResponses
         except (ImportError, ModuleNotFoundError) as exc:
             raise RuntimeError("Agno and the OpenAI SDK are required for the OpenAI chat agent.") from exc
 
@@ -304,7 +304,9 @@ class AgnoChatAgentService:
             "timeout": self.config.timeout_seconds,
             "max_retries": 1,
         }
-        model = OpenAIChat(
+        # Responses API, not Chat Completions: gpt-5.6 models reject function
+        # tools combined with reasoning_effort on /v1/chat/completions.
+        model = OpenAIResponses(
             **model_options,
         )
         return Agent(
