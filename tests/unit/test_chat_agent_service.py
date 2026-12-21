@@ -13,6 +13,7 @@ from contractmate.services.chat_agent import (
     CitationIntegrityError,
     OpenAIChatConfig,
     _agent_instructions,
+    _RunEvidenceRegistry,
 )
 
 
@@ -133,6 +134,52 @@ def test_openai_chat_config_reads_existing_environment_contract(monkeypatch: Any
     assert config.api_key == "openai-key"
     assert config.model_id == "gpt-5.6-luna"
     assert config.reasoning_effort == "medium"
+
+
+def test_default_agent_uses_the_openai_responses_api(monkeypatch: Any) -> None:
+    # gpt-5.6-luna rejects function tools combined with reasoning_effort on
+    # /v1/chat/completions (HTTP 400), so the chat agent must use /v1/responses.
+    import agno.agent
+    import agno.models.openai
+
+    models: list[dict[str, Any]] = []
+    agents: list[dict[str, Any]] = []
+
+    class RecordingResponses:
+        def __init__(self, **kwargs: Any) -> None:
+            models.append(kwargs)
+
+    class RejectingChat:
+        def __init__(self, **kwargs: Any) -> None:
+            raise AssertionError("The chat agent must not use the Chat Completions model.")
+
+    class RecordingAgent:
+        def __init__(self, **kwargs: Any) -> None:
+            agents.append(kwargs)
+
+    monkeypatch.setattr(agno.models.openai, "OpenAIResponses", RecordingResponses)
+    monkeypatch.setattr(agno.models.openai, "OpenAIChat", RejectingChat)
+    monkeypatch.setattr(agno.agent, "Agent", RecordingAgent)
+
+    service = AgnoChatAgentService(
+        config=OpenAIChatConfig(api_key="openai-key", model_id="gpt-5.6-luna", reasoning_effort="medium"),
+        retriever=FakeRetriever(),  # type: ignore[arg-type]
+        reader=FakeReader(),
+    )
+
+    service._build_agent("workspace-1", _RunEvidenceRegistry())
+
+    assert models == [
+        {
+            "id": "gpt-5.6-luna",
+            "api_key": "openai-key",
+            "reasoning_effort": "medium",
+            "timeout": 60.0,
+            "max_retries": 1,
+        }
+    ]
+    assert isinstance(agents[0]["model"], RecordingResponses)
+    assert agents[0]["tools"]
 
 
 def test_chat_instructions_search_for_named_documents_before_requesting_an_id() -> None:
