@@ -7,7 +7,7 @@ import { HistoryPlugin } from "@lexical/react/LexicalHistoryPlugin";
 import { OnChangePlugin } from "@lexical/react/LexicalOnChangePlugin";
 import { RichTextPlugin } from "@lexical/react/LexicalRichTextPlugin";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
-import { $getRoot, $getSelection, COMMAND_PRIORITY_HIGH, KEY_DOWN_COMMAND } from "lexical";
+import { $getRoot, $getSelection, COMMAND_PRIORITY_HIGH, KEY_DOWN_COMMAND, KEY_ENTER_COMMAND } from "lexical";
 import { FileText, Plus, X } from "lucide-react";
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Drawer } from "vaul";
@@ -15,6 +15,7 @@ import { Drawer } from "vaul";
 import { listContracts } from "@/features/contracts/api";
 import { PromptInput, PromptInputFooter, PromptInputSubmit } from "@/components/ai-elements/prompt-input";
 import { useQuery } from "@tanstack/react-query";
+import { isSendShortcut } from "./composer-keys";
 import type { ContractListItem } from "@/features/contracts/types";
 
 export type ContractMentionSubmission = {
@@ -46,8 +47,9 @@ const editorTheme = {
 const ContractEditorController = forwardRef<EditorHandle, {
   disabled: boolean;
   onChange: (value: string) => void;
+  onSend: () => void;
   onTrigger: (trigger: "@" | "/") => void;
-}>(({ disabled, onChange, onTrigger }, ref) => {
+}>(({ disabled, onChange, onSend, onTrigger }, ref) => {
   const [editor] = useLexicalComposerContext();
 
   useImperativeHandle(ref, () => ({
@@ -72,6 +74,18 @@ const ContractEditorController = forwardRef<EditorHandle, {
     },
     COMMAND_PRIORITY_HIGH
   ), [disabled, editor, onTrigger]);
+
+  // Return/Enter sends; Shift+Enter falls through to Lexical and inserts a new line.
+  useEffect(() => editor.registerCommand(
+    KEY_ENTER_COMMAND,
+    (event) => {
+      if (!isSendShortcut(event)) return false;
+      event?.preventDefault();
+      onSend();
+      return true;
+    },
+    COMMAND_PRIORITY_HIGH
+  ), [editor, onSend]);
 
   return <OnChangePlugin onChange={(editorState) => editorState.read(() => onChange($getRoot().getTextContent().trim()))} />;
 });
@@ -221,6 +235,12 @@ export function ContractMentionComposer({ disabled = false, error, isSending, is
     if (submitted) editorRef.current?.clear();
   };
 
+  const sendFromKeyboard = () => {
+    // Enter picks a contract while the picker is open; never send from there.
+    if (pickerOpen) return;
+    void submit();
+  };
+
   const isIdleNewChat = isNewChat && !content && !displayedScope && !pickerOpen && !isSending && !error && !scopeError;
 
   return (
@@ -253,7 +273,7 @@ export function ContractMentionComposer({ disabled = false, error, isSending, is
                 placeholder={<span className="contract-mention-placeholder">Ask about your contracts… Type <kbd>@</kbd> or <kbd>/</kbd> to choose one.</span>}
               />
               <HistoryPlugin />
-              <ContractEditorController disabled={disabled || isSending || isUpdatingScope} onChange={setContent} onTrigger={openPicker} ref={editorRef} />
+              <ContractEditorController disabled={disabled || isSending || isUpdatingScope} onChange={setContent} onSend={sendFromKeyboard} onTrigger={openPicker} ref={editorRef} />
             </LexicalComposer>
           </div>
         </div>
