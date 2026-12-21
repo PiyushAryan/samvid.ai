@@ -666,12 +666,16 @@
 }
 
 .scope :global(.ai-chat-messages-content) {
+  /* gap only applies to flex/grid containers; without this the bubbles touch. */
+  display: flex;
+  flex-direction: column;
   gap: 14px;
   padding: 4px 3px 20px;
 }
 
 .scope :global(.ai-chat-message) {
   display: grid;
+  width: 100%;
   max-width: 100%;
   gap: 0;
   padding: 0;
@@ -705,11 +709,11 @@
 }
 
 .scope :global(.ai-chat-message-user) {
-  align-self: flex-end;
+  justify-items: end;
 }
 
 .scope :global(.ai-chat-message-assistant) {
-  align-self: flex-start;
+  justify-items: start;
   border: 0;
 }
 
