@@ -528,3 +528,58 @@ def test_selected_contract_summary_includes_its_file_name_and_link() -> None:
 def test_instructions_tell_the_agent_to_share_the_returned_name_and_link() -> None:
     assert "document_link" in CHAT_AGENT_INSTRUCTIONS
     assert "file_name" in CHAT_AGENT_INSTRUCTIONS
+
+
+def test_query_match_finds_exact_phrases_ignoring_case_spacing_and_punctuation() -> None:
+    from contractmate.services.chat_agent import _query_match
+
+    text = "This letter is issued by NirvanaAIsutra Private Limited to Salomi Naik (the Employee)."
+
+    assert _query_match("salomi naik", text) == (True, ["salomi", "naik"])
+    # A whole-phrase match means every query word is present, even when the
+    # contract writes them joined together.
+    assert _query_match("Nirvana AI sutra", text) == (True, ["nirvana", "ai", "sutra"])
+    assert _query_match("NIRVANAAISUTRA", text)[0] is True
+
+
+def test_query_match_reports_no_match_for_names_absent_from_the_text() -> None:
+    from contractmate.services.chat_agent import _query_match
+
+    header = "राष्ट्रीय न्यायालयिक विज्ञान विश्वविद्यालय (राष्ट्रीय महत्त्व का संस्थान, गृह मंत्रालय, भारत सरकार)"
+
+    assert _query_match("Salomi Naik", header) == (False, [])
+    assert _query_match("who is Salomi Naik", "Mr. Piyush Aryan, Chandigarh University") == (False, [])
+
+
+def test_query_match_lists_partial_term_matches_without_a_phrase_match() -> None:
+    from contractmate.services.chat_agent import _query_match
+
+    matched, terms = _query_match("Salomi Naik", "Prepared by R. Naik, Registrar.")
+
+    assert matched is False
+    assert terms == ["naik"]
+
+
+def test_query_match_handles_short_acronyms_and_non_latin_text() -> None:
+    from contractmate.services.chat_agent import _query_match
+
+    assert _query_match("DP", 'In this Agreement, "DP" means the Data Processor.') == (True, ["dp"])
+    assert _query_match("DP", "The Data Processor shall comply.") == (False, [])
+    assert _query_match("गृह मंत्रालय", "गृह मंत्रालय MINISTRY OF HOME AFFAIRS")[0] is True
+
+
+def test_search_results_report_whether_the_query_literally_appears() -> None:
+    tools, _reader, _evidence = _scoped_tools()
+
+    hit = tools.search_contract_context("thirty days notice")[0]
+    miss = tools.search_contract_context("Salomi Naik")[0]
+
+    assert hit["exact_phrase_match"] is True
+    assert hit["matched_terms"] == ["thirty", "days", "notice"]
+    assert miss["exact_phrase_match"] is False
+    assert miss["matched_terms"] == []
+
+
+def test_instructions_require_a_literal_match_before_saying_something_appears() -> None:
+    assert "exact_phrase_match" in CHAT_AGENT_INSTRUCTIONS
+    assert "matched_terms" in CHAT_AGENT_INSTRUCTIONS

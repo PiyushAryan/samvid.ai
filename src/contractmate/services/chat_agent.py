@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+import unicodedata
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Any, Callable, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, cast
@@ -16,6 +17,13 @@ CHAT_AGENT_INSTRUCTIONS = (
     "When the user asks about a name, term, acronym, abbreviation, company, person, product, or phrase "
     "(for example 'what is DP' or 'what is NirvanaAIsutra'), it may be a party, product, or defined term in their contracts: "
     "you MUST first call search_contract_context with it before deciding whether it is contract-related. "
+    "Each search result has exact_phrase_match and matched_terms, computed by the server from that result's text; "
+    "exact_phrase_match true means the name or term is in that text, even if its spacing or capitalization differs. "
+    "Say that a name, term, acronym, or phrase appears in the user's contracts only when a result has "
+    "exact_phrase_match true for it; matched_terms showing only some of its words is not enough. "
+    "When checking whether a name or term appears, search for exactly that name or term without adding other words. "
+    "If no result has exact_phrase_match true, the search returned related text that does not contain it: "
+    "do not claim it appears, and do not cite those results as if they mention it. "
     "If the search finds it, answer from that contract evidence with citations. "
     "If the search does not find it, say in one short sentence that it does not appear in their contracts and that you "
     "can only help with questions about their contracts; do not explain it from general knowledge. "
@@ -73,6 +81,51 @@ _SOURCE_ID_PATTERN = re.compile(r"S[1-9]\d*")
 
 class CitationIntegrityError(RuntimeError):
     """Raised when an answer cites evidence that was not produced in its run."""
+
+
+# Question words that never decide whether a name or term is present.
+_QUERY_STOPWORDS = frozenset(
+    {"a", "an", "and", "are", "does", "for", "in", "is", "me", "my", "of", "on", "or", "tell", "the",
+     "this", "to", "what", "where", "which", "who", "whom", "with", "about"}
+)
+# Below this length a space-less match is too likely to hit inside another word.
+_MIN_COMPACT_MATCH_CHARS = 6
+
+
+def _words(text: str) -> list[str]:
+    """Casefolded words, keeping combining marks so Devanagari words stay whole."""
+    words: list[str] = []
+    current: list[str] = []
+    for char in unicodedata.normalize("NFKC", text).casefold():
+        if char.isalnum() or unicodedata.category(char).startswith("M"):
+            current.append(char)
+        elif current:
+            words.append("".join(current))
+            current = []
+    if current:
+        words.append("".join(current))
+    return words
+
+
+def _query_match(query: str, text: str) -> tuple[bool, list[str]]:
+    """Whether the query literally appears in the text, and which of its words do.
+
+    Case, punctuation, and spacing are ignored, so "Nirvana AI sutra" matches
+    "NirvanaAIsutra". Semantic search can return text that never mentions the
+    query; this lets the agent tell the two apart instead of guessing.
+    """
+    query_words = [word for word in _words(query) if word not in _QUERY_STOPWORDS]
+    if not query_words:
+        return False, []
+    text_words = _words(text)
+    present = set(text_words)
+    matched_terms = list(dict.fromkeys(word for word in query_words if word in present))
+    phrase_match = f" {' '.join(query_words)} " in f" {' '.join(text_words)} "
+    compact_query = "".join(query_words)
+    compact_match = len(compact_query) >= _MIN_COMPACT_MATCH_CHARS and compact_query in "".join(text_words)
+    if phrase_match or compact_match:
+        return True, list(dict.fromkeys(query_words))
+    return False, matched_terms
 
 
 def contract_document_link(contract_id: str) -> str:
@@ -394,6 +447,7 @@ class _ScopedReadOnlyTools:
         )
         response: list[dict[str, Any]] = []
         for source in sources:
+            exact_phrase_match, matched_terms = _query_match(query, source.excerpt)
             document = documents.get(source.contract_id) or {}
             if document:
                 self.evidence.allow_document_link(source.contract_id)
@@ -412,6 +466,8 @@ class _ScopedReadOnlyTools:
                     "text": source.excerpt,
                     "score": source.relevance,
                     "retrieval_sources": list(source.retrieval_sources),
+                    "exact_phrase_match": exact_phrase_match,
+                    "matched_terms": matched_terms,
                 }
             )
         return response
