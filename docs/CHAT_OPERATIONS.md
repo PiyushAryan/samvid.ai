@@ -16,7 +16,7 @@ CONTRACT_PROCESSING_MODE=rabbitmq
 RABBITMQ_URL=amqps://...
 
 AGENTIC_CHAT_ENABLED=false
-CHAT_MODEL_ID=gpt-5-mini
+CHAT_MODEL_ID=gpt-5.6-luna
 
 OPENROUTER_API_KEY=...
 OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
