@@ -717,6 +717,17 @@
   border: 0;
 }
 
+.scope :global(.ai-chat-document-link) {
+  color: var(--accent);
+  font-weight: 550;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.scope :global(.ai-chat-document-link):hover {
+  color: var(--accent-dark);
+}
+
 .scope :global(.ai-chat-markdown) {
   display: grid;
   gap: 8px;

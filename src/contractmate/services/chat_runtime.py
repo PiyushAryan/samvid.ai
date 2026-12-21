@@ -90,7 +90,8 @@ class DatabaseContractReader:
         row = self.connection.execute(
             self._sql(
                 """
-                SELECT c.id, c.title, c.status, c.created_at, c.updated_at, cr.review_json
+                SELECT c.id, c.title, c.status, c.created_at, c.updated_at, cr.review_json,
+                       cv.original_filename
                 FROM contracts c
                 LEFT JOIN contract_versions cv ON cv.id = c.current_version_id
                 LEFT JOIN contract_reviews cr ON cr.contract_version_id = cv.id
@@ -108,6 +109,7 @@ class DatabaseContractReader:
         return {
             "contract_id": str(row["id"]),
             "title": str(row["title"] or "Untitled contract"),
+            "file_name": str(row["original_filename"]) if row["original_filename"] else None,
             "status": str(row["status"]),
             "created_at": str(row["created_at"]),
             "updated_at": str(row["updated_at"]),
@@ -139,6 +141,34 @@ class DatabaseContractReader:
             }
             for row in rows
         ]
+
+    def get_contract_documents(
+        self, *, workspace_id: str, contract_ids: Sequence[str]
+    ) -> Mapping[str, Mapping[str, Any]]:
+        """Title, original file name, and type of each contract's current version, scoped to the workspace."""
+        unique_ids = list(dict.fromkeys(str(contract_id) for contract_id in contract_ids))[:50]
+        if not unique_ids:
+            return {}
+        placeholders = ", ".join("?" for _ in unique_ids)
+        rows = self.connection.execute(
+            self._sql(
+                f"""
+                SELECT c.id, c.title, cv.original_filename, cv.mime_type
+                FROM contracts c
+                LEFT JOIN contract_versions cv ON cv.id = c.current_version_id
+                WHERE c.workspace_id = ? AND c.id IN ({placeholders})
+                """
+            ),
+            (workspace_id, *unique_ids),
+        ).fetchall()
+        return {
+            str(row["id"]): {
+                "title": str(row["title"] or row["original_filename"] or "Untitled contract"),
+                "file_name": str(row["original_filename"]) if row["original_filename"] else None,
+                "mime_type": str(row["mime_type"]) if row["mime_type"] else None,
+            }
+            for row in rows
+        }
 
     def _sql(self, statement: str) -> str:
         return statement.replace("?", "%s") if self._postgres else statement
