@@ -314,7 +314,7 @@ export function ChatsPage() {
                 className={cx("ai-chat-message", `ai-chat-message-${message.role}`)}
               >
                 <MessageContent className="ai-chat-message-content">
-                  <span className="ai-chat-message-role">
+                  <span className="sr-only">
                     {message.role === "user" ? "You" : "Samvid"}
                   </span>
                   {message.content ? (

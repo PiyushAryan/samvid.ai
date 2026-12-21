@@ -717,14 +717,6 @@
   border: 0;
 }
 
-.scope :global(.ai-chat-message-role) {
-  color: var(--text-muted);
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 .scope :global(.ai-chat-markdown) {
   display: grid;
   gap: 8px;
