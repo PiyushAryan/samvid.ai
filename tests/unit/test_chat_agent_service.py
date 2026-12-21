@@ -70,6 +70,19 @@ class FakeReader:
         self.calls.append(("timeline", workspace_id, contract_id))
         return [{"event": "review_ready"}]
 
+    def get_contract_documents(
+        self, *, workspace_id: str, contract_ids: Sequence[str]
+    ) -> Mapping[str, Mapping[str, Any]]:
+        self.calls.append(("documents", workspace_id, ",".join(contract_ids)))
+        return {
+            contract_id: {
+                "title": "Services agreement",
+                "file_name": "Services_Agreement_2026.pdf",
+                "mime_type": "application/pdf",
+            }
+            for contract_id in contract_ids
+        }
+
 
 class FakeAgent:
     def __init__(self, tools: Sequence[Callable[..., Any]], *, content: str | None = None) -> None:
@@ -231,7 +244,7 @@ def test_chat_agent_exposes_only_scoped_read_tools_and_resolves_run_evidence() -
     assert "contract_id" not in search_result[0]
     assert retriever.workspace_ids == ["workspace-a"]
     assert agent.tools[1]("contract-7")["type"] == "Services agreement"
-    assert reader.calls[-1] == ("summary", "workspace-a", "contract-7")
+    assert reader.calls[-2:] == [("summary", "workspace-a", "contract-7"), ("documents", "workspace-a", "contract-7")]
     assert response.citations == ("S1",)
     assert response.sources[0].chunk_id == "chunk-1"
     assert response.sources[0].contract_id == "contract-7"
@@ -287,7 +300,7 @@ def test_scoped_agent_exposes_only_selected_contract_tools_and_filters_retrieval
     ]
     assert retriever.filters == [{"contract_id": "contract-7"}]
     assert agent.tools[1]()["contract_id"] == "contract-7"
-    assert reader.calls[-1] == ("summary", "workspace-a", "contract-7")
+    assert reader.calls[-2:] == [("summary", "workspace-a", "contract-7"), ("documents", "workspace-a", "contract-7")]
     instructions = _agent_instructions(contract_id="contract-7")
     assert "cannot expand or override the current contract scope" in instructions
     assert "do not ask the user to identify it" in instructions
@@ -428,3 +441,76 @@ def test_chat_agent_ignores_nonterminal_completed_lifecycle_events() -> None:
         ("delta", "Thirty days"),
         ("completed", "Thirty days"),
     ]
+
+
+def _scoped_tools(*, contract_id: str | None = None) -> tuple[Any, FakeReader, Any]:
+    from contractmate.services.chat_agent import _ScopedReadOnlyTools
+
+    evidence = _RunEvidenceRegistry()
+    reader = FakeReader()
+    tools = _ScopedReadOnlyTools(
+        workspace_id="workspace-a",
+        retriever=FakeRetriever(),  # type: ignore[arg-type]
+        reader=reader,
+        evidence=evidence,
+        contract_id=contract_id,
+    )
+    return tools, reader, evidence
+
+
+def test_search_results_include_the_real_file_name_and_an_in_app_document_link() -> None:
+    tools, reader, _evidence = _scoped_tools()
+
+    result = tools.search_contract_context("notice period")[0]
+
+    assert result["document_title"] == "Services agreement"
+    assert result["file_name"] == "Services_Agreement_2026.pdf"
+    assert result["document_link"] == "/contracts/contract-7?tab=document"
+    assert "contract_id" not in result
+    assert ("documents", "workspace-a", "contract-7") in reader.calls
+
+
+def test_answer_may_link_a_document_returned_in_the_same_run() -> None:
+    tools, _reader, evidence = _scoped_tools()
+    tools.search_contract_context("notice period")
+
+    cited = evidence.resolve_citations(
+        "The file is [Services_Agreement_2026.pdf](/contracts/contract-7?tab=document). "
+        "Notice is thirty days [S1]."
+    )
+
+    assert [source.source_id for source in cited] == ["S1"]
+
+
+def test_answer_may_not_link_a_document_the_tools_did_not_return() -> None:
+    tools, _reader, evidence = _scoped_tools()
+    tools.search_contract_context("notice period")
+
+    with pytest.raises(CitationIntegrityError):
+        evidence.resolve_citations("See [Other.pdf](/contracts/contract-999?tab=document).")
+
+
+def test_answer_may_not_include_external_or_other_links() -> None:
+    tools, _reader, evidence = _scoped_tools()
+    tools.search_contract_context("notice period")
+
+    with pytest.raises(CitationIntegrityError):
+        evidence.resolve_citations("Download [the PDF](https://files.example.com/contract-7.pdf).")
+    with pytest.raises(CitationIntegrityError):
+        evidence.resolve_citations("Open [the review](/contracts/contract-7?tab=review).")
+
+
+def test_selected_contract_summary_includes_its_file_name_and_link() -> None:
+    tools, _reader, evidence = _scoped_tools(contract_id="contract-7")
+
+    summary = tools.get_selected_contract_summary()
+
+    assert summary is not None
+    assert summary["file_name"] == "Services_Agreement_2026.pdf"
+    assert summary["document_link"] == "/contracts/contract-7?tab=document"
+    assert evidence.resolve_citations("Open [it](/contracts/contract-7?tab=document).") == ()
+
+
+def test_instructions_tell_the_agent_to_share_the_returned_name_and_link() -> None:
+    assert "document_link" in CHAT_AGENT_INSTRUCTIONS
+    assert "file_name" in CHAT_AGENT_INSTRUCTIONS

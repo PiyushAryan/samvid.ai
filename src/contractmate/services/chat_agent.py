@@ -28,7 +28,11 @@ CHAT_AGENT_INSTRUCTIONS = (
     "When an answer needs sections, use Markdown level-two headings (for example, ## Key finding and ## Next steps), never plain-text labels. "
     "When the user names or describes a document, clause, party, role, or department without a contract ID, you MUST first call search_contract_context with those terms. "
     "That tool searches the user's current private workspace. Never ask for a contract ID merely to locate a contract; ask a follow-up only if the search finds no relevant document or several indistinguishable documents. "
-    "Answer the user's question directly; do not open with a generic capability menu."
+    "Answer the user's question directly; do not open with a generic capability menu. "
+    "When the user asks for a document's name, file, PDF, or a link to open it, give the file_name returned by the tools "
+    "and link it with the exact document_link as a Markdown link, for example [Appointment_Letter.pdf](/contracts/abc?tab=document). "
+    "That link opens the document inside Samvid for the signed-in user. Never invent, alter, or shorten a link, "
+    "and never output any other URL."
 )
 
 
@@ -49,6 +53,8 @@ def _agent_instructions(*, contract_id: str | None) -> str:
     )
 
 _BRACKET_PATTERN = re.compile(r"\[([^\[\]\n]{1,120})\]")
+# An in-app document link, the only Markdown link an answer may contain.
+_DOCUMENT_LINK_PATTERN = re.compile(r"\[[^\[\]\n]{1,120}\]\(/contracts/([A-Za-z0-9_-]{1,64})\?tab=document\)")
 _SOURCE_ID_PATTERN = re.compile(r"S[1-9]\d*")
 
 
@@ -56,10 +62,19 @@ class CitationIntegrityError(RuntimeError):
     """Raised when an answer cites evidence that was not produced in its run."""
 
 
+def contract_document_link(contract_id: str) -> str:
+    """In-app page that shows the contract's document to the signed-in, authorized user."""
+    return f"/contracts/{contract_id}?tab=document"
+
+
 class ContractReadBackend(Protocol):
     def get_contract_summary(self, *, workspace_id: str, contract_id: str) -> Mapping[str, Any] | None: ...
 
     def get_contract_timeline(self, *, workspace_id: str, contract_id: str) -> Sequence[Mapping[str, Any]]: ...
+
+    def get_contract_documents(
+        self, *, workspace_id: str, contract_ids: Sequence[str]
+    ) -> Mapping[str, Mapping[str, Any]]: ...
 
 
 class AgentLike(Protocol):
@@ -129,6 +144,11 @@ class ChatEvidenceSource:
 class _RunEvidenceRegistry:
     _by_chunk_id: dict[str, ChatEvidenceSource] = field(default_factory=dict)
     _by_source_id: dict[str, ChatEvidenceSource] = field(default_factory=dict)
+    _linkable_contract_ids: set[str] = field(default_factory=set)
+
+    def allow_document_link(self, contract_id: str) -> None:
+        """Permit the answer to link this contract's document; tools call it when they return the link."""
+        self._linkable_contract_ids.add(contract_id)
 
     def register(self, result: Any) -> ChatEvidenceSource:
         chunk_id = str(result.chunk.id)
@@ -156,6 +176,10 @@ class _RunEvidenceRegistry:
     def resolve_citations(self, content: str) -> tuple[ChatEvidenceSource, ...]:
         cited: list[ChatEvidenceSource] = []
         seen: set[str] = set()
+        for linked_contract_id in _DOCUMENT_LINK_PATTERN.findall(content):
+            if linked_contract_id not in self._linkable_contract_ids:
+                raise CitationIntegrityError("The answer linked a document that this run did not return.")
+        content = _DOCUMENT_LINK_PATTERN.sub("", content)
         for raw_token in _BRACKET_PATTERN.findall(content):
             token = raw_token.strip()
             if _SOURCE_ID_PATTERN.fullmatch(token):
@@ -350,17 +374,27 @@ class _ScopedReadOnlyTools:
                 filters={"contract_id": self.contract_id} if self.contract_id else {},
             )
         )
+        sources = [self.evidence.register(result) for result in results]
+        documents = self.reader.get_contract_documents(
+            workspace_id=self.workspace_id,
+            contract_ids=[source.contract_id for source in sources],
+        )
         response: list[dict[str, Any]] = []
-        for result in results:
-            source = self.evidence.register(result)
+        for source in sources:
+            document = documents.get(source.contract_id) or {}
+            if document:
+                self.evidence.allow_document_link(source.contract_id)
             response.append(
                 {
                     "source_id": source.source_id,
                     "document_title": str(
-                        source.metadata.get("contract_title")
+                        document.get("title")
+                        or source.metadata.get("contract_title")
                         or source.metadata.get("title")
                         or "Contract"
                     ),
+                    "file_name": document.get("file_name"),
+                    "document_link": contract_document_link(source.contract_id) if document else None,
                     "page_number": source.page_number,
                     "text": source.excerpt,
                     "score": source.relevance,
@@ -369,22 +403,35 @@ class _ScopedReadOnlyTools:
             )
         return response
 
+    def _with_document(self, summary: Mapping[str, Any] | None, contract_id: str) -> dict[str, Any] | None:
+        if summary is None:
+            return None
+        enriched = dict(summary)
+        document = self.reader.get_contract_documents(
+            workspace_id=self.workspace_id, contract_ids=[contract_id]
+        ).get(contract_id)
+        if document:
+            enriched.setdefault("file_name", document.get("file_name"))
+            enriched["document_link"] = contract_document_link(contract_id)
+            self.evidence.allow_document_link(contract_id)
+        return enriched
+
     def get_contract_summary(self, contract_id: str) -> dict[str, Any] | None:
-        """Read a structured summary for one contract in the current private account."""
+        """Read a structured summary for one contract in the current private account, with its file name and document link."""
         if self.contract_id is not None and contract_id != self.contract_id:
             return None
         summary = self.reader.get_contract_summary(workspace_id=self.workspace_id, contract_id=contract_id)
-        return dict(summary) if summary is not None else None
+        return self._with_document(summary, contract_id)
 
     def get_selected_contract_summary(self) -> dict[str, Any] | None:
-        """Read the structured summary for the contract selected for this conversation."""
+        """Read the structured summary for the contract selected for this conversation, with its file name and document link."""
         if self.contract_id is None:
             return None
         summary = self.reader.get_contract_summary(
             workspace_id=self.workspace_id,
             contract_id=self.contract_id,
         )
-        return dict(summary) if summary is not None else None
+        return self._with_document(summary, self.contract_id)
 
     def get_contract_timeline(self, contract_id: str) -> list[dict[str, Any]]:
         """Read the immutable activity timeline for one contract in the current private account."""

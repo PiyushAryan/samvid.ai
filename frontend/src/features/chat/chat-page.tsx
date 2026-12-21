@@ -3,7 +3,7 @@
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useSearchParams } from "@/lib/navigation";
+import { Link, useNavigate, useSearchParams } from "@/lib/navigation";
 import { useAuth } from "@/features/auth/auth-provider";
 import { ApiError } from "@/lib/http-client";
 import type { ContractListItem } from "@/features/contracts/types";
@@ -20,9 +20,19 @@ function cx(...classes: Array<string | false | null | undefined>) {
   return classes.filter(Boolean).join(" ");
 }
 
+// The only link an answer may contain: a contract's in-app document viewer.
+// The backend rejects answers that link anything else.
+const DOCUMENT_LINK = /^\[([^\[\]\n]{1,120})\]\((\/contracts\/[A-Za-z0-9_-]{1,64}\?tab=document)\)$/;
+
 function renderInlineMarkdown(value: string): ReactNode[] {
-  const parts = value.split(/(\*\*[^*]+\*\*|`[^`]+`|\[S\d+\])/g).filter(Boolean);
+  const parts = value
+    .split(/(\[[^\[\]\n]{1,120}\]\(\/contracts\/[A-Za-z0-9_-]{1,64}\?tab=document\)|\*\*[^*]+\*\*|`[^`]+`|\[S\d+\])/g)
+    .filter(Boolean);
   return parts.map((part, index) => {
+    const documentLink = part.match(DOCUMENT_LINK);
+    if (documentLink) {
+      return <Link className="ai-chat-document-link" key={index} to={documentLink[2]}>{documentLink[1]}</Link>;
+    }
     if (part.startsWith("**") && part.endsWith("**")) {
       return <strong key={index}>{renderInlineMarkdown(part.slice(2, -2))}</strong>;
     }

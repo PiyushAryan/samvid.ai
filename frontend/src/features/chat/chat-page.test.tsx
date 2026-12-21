@@ -397,3 +397,40 @@ test("a failed new chat returns to the welcome state and restores the draft", as
   expect(container.querySelector(".ai-chat-page")).toHaveAttribute("data-conversation", "false");
 });
 
+
+test("assistant replies link a returned document to its in-app viewer", async () => {
+  vi.mocked(chatApi.getChatSession).mockResolvedValueOnce({
+    ...chatSession,
+    messages: [{
+      id: "message-document-link",
+      role: "assistant",
+      content: "The PDF is [Appointment_Letter.pdf](/contracts/contract-1?tab=document).",
+      sources: [],
+      created_at: "2026-07-20T10:00:00Z"
+    }]
+  });
+  setTestUrl("/chats?chat=chat-document-link");
+  const { container } = render(<QueryProvider><ChatsPage /></QueryProvider>);
+
+  const link = await within(container).findByRole("link", { name: "Appointment_Letter.pdf" });
+  expect(link).toHaveAttribute("href", "/contracts/contract-1?tab=document");
+});
+
+test("assistant replies never render external or other links", async () => {
+  vi.mocked(chatApi.getChatSession).mockResolvedValueOnce({
+    ...chatSession,
+    messages: [{
+      id: "message-other-links",
+      role: "assistant",
+      content: "See [evil](https://evil.example/x.pdf) and [review](/contracts/contract-1?tab=review).",
+      sources: [],
+      created_at: "2026-07-20T10:00:00Z"
+    }]
+  });
+  setTestUrl("/chats?chat=chat-other-links");
+  const { container } = render(<QueryProvider><ChatsPage /></QueryProvider>);
+
+  expect(await within(container).findByText(/See \[evil\]/)).toBeInTheDocument();
+  expect(within(container).queryByRole("link", { name: "evil" })).not.toBeInTheDocument();
+  expect(within(container).queryByRole("link", { name: "review" })).not.toBeInTheDocument();
+});
